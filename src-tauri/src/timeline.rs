@@ -113,9 +113,92 @@ fn current_bounds(app: &AppHandle, layout: &Layout) -> Option<(f64, f64, f64, f6
     Some(stage_bounds(layout.sidebar(), logical.width, logical.height))
 }
 
+/// Linux (GTK): webview z konfiguracji okna układa się w pionowym boksie i ignoruje pozycje
+/// widoków dodanych przez `add_child`. Dlatego okno jest puste, a edytor i X to dwa widoki-dzieci.
+#[cfg(target_os = "linux")]
+pub fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::window::{Color, WindowBuilder};
+
+    let window = WindowBuilder::new(app, MAIN_WINDOW)
+        .title("Pulpit X")
+        .inner_size(1360.0, 860.0)
+        .min_inner_size(1100.0, 700.0)
+        .background_color(Color(0x1c, 0x17, 0x12, 0xff))
+        .build()?;
+    let scale = window.scale_factor()?;
+    let size = window.inner_size()?.to_logical::<f64>(scale);
+    window.add_child(
+        WebviewBuilder::new(MAIN_WINDOW, WebviewUrl::App("index.html".into())),
+        LogicalPosition::new(0.0, 0.0),
+        LogicalSize::new(size.width, size.height),
+    )?;
+    Ok(())
+}
+
+/// Linux: edytor zajmuje lewy panel, a bez widoku X całe okno.
+///
+/// Tauri pakuje wszystkie widoki w jeden gtk::Box i ignoruje ich pozycje, a WebKit zgłasza
+/// „naturalną" szerokość równą oknu, więc sam box nie podzieli miejsca. Gdy widok X istnieje,
+/// oba widoki trafiają do gtk::Paned, którego pozycja dzielnika to szerokość panelu.
+#[cfg(target_os = "linux")]
+fn layout_editor(app: &AppHandle, layout: &Layout) {
+    let Some(editor) = app.get_webview(MAIN_WINDOW) else {
+        return;
+    };
+    let Some(window) = app.get_window(MAIN_WINDOW) else {
+        return;
+    };
+    let (Ok(scale), Ok(size)) = (window.scale_factor(), window.inner_size()) else {
+        return;
+    };
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let logical = size.to_logical::<f64>(scale);
+    // Szerokość lewego panelu; None = edytor wypełnia całe okno (widok X jeszcze nie istnieje).
+    let sidebar = app
+        .get_webview(X_LABEL)
+        .is_some()
+        .then(|| clamp_sidebar(layout.sidebar(), logical.width).round() as i32);
+    let _ = editor.with_webview(move |platform| {
+        use gtk::prelude::*;
+        let widget = platform.inner();
+        let Some(parent) = widget.parent() else {
+            return;
+        };
+        if let Some(paned) = parent.downcast_ref::<gtk::Paned>() {
+            if let Some(width) = sidebar {
+                paned.set_position(width);
+            }
+            return;
+        }
+        let Ok(container) = parent.downcast::<gtk::Box>() else {
+            return;
+        };
+        container.set_orientation(gtk::Orientation::Horizontal);
+        let Some(width) = sidebar else {
+            return;
+        };
+        let Some(other) = container.children().into_iter().find(|c| *c != widget) else {
+            return;
+        };
+        container.remove(&widget);
+        container.remove(&other);
+        let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+        widget.set_size_request(MIN_SIDEBAR as i32, -1);
+        paned.pack1(&widget, false, false);
+        paned.pack2(&other, true, true);
+        container.pack_start(&paned, true, true, 0);
+        paned.show_all();
+        paned.set_position(width);
+    });
+}
+
 /// Dopasowuje widok X do okna. Wołane przy zmianie rozmiaru, skali i szerokości panelu.
 pub fn relayout(app: &AppHandle) {
     let layout = app.state::<Layout>();
+    #[cfg(target_os = "linux")]
+    layout_editor(app, &layout);
     let Some(webview) = app.get_webview(X_LABEL) else {
         return;
     };

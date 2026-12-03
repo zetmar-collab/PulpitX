@@ -1,6 +1,6 @@
 [package]
 name = "pulpitx"
-version = "0.2.0"
+version = "0.2.1"
 description = "Pulpit do konta X ze sprawdzaniem pisowni"
 authors = ["you"]
 edition = "2024"
@@ -37,3 +37,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Linux: układ edytora i widoku X w jednym oknie GTK (patrz timeline.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"

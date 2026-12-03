@@ -47,6 +47,8 @@ pub fn run() {
             notify,
         ])
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            timeline::create_main_window(app.handle())?;
             if let Some(window) = app.get_window("main") {
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {

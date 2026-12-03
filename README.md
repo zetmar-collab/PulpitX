@@ -1,6 +1,6 @@
 # Pulpit X
 
-Aplikacja Windows do prowadzenia własnego konta na X. Po lewej jest edytor posta ze sprawdzaniem pisowni i stylu, po prawej strona [x.com/home](https://x.com/home).
+Aplikacja na Windows i Linuksa do prowadzenia własnego konta na X. Po lewej jest edytor posta ze sprawdzaniem pisowni i stylu, po prawej strona [x.com/home](https://x.com/home).
 
 Logowanie odbywa się na stronie X. Hasło nie jest zapisywane przez Pulpit X. Gotowy tekst wstawiasz w pole posta przyciskiem **Wstaw do X** albo kopiujesz i wklejasz. Aplikacja nigdy nie publikuje za Ciebie.
 
@@ -41,10 +41,26 @@ Inne polecenia:
 ```bash
 npm test             # testy frontendu
 npm run test:rust    # testy Rust
-npm run tauri build  # instalator NSIS w src-tauri/target/release/bundle/nsis/
+npm run tauri build  # paczki w src-tauri/target/release/bundle/ (Windows: nsis; Linux: deb, rpm, appimage)
 ```
 
-Gotowe pliki `.exe` nie są trzymane w repozytorium (`release/` jest w `.gitignore`). Publikuj je jako GitHub Release.
+### Linux
+
+Wymagane pakiety (Debian/Ubuntu/Mint), Rust (`rustup`) i Node 22:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev build-essential libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf git
+```
+
+`npm run tauri build` tworzy `.deb`, `.rpm` i `.AppImage` (ustawienia w `src-tauri/tauri.linux.conf.json`).
+
+Do odtwarzania wideo w X potrzebny jest GStreamer:
+
+```bash
+sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+```
+
+Gotowe paczki są w [GitHub Releases](https://github.com/zetmar-collab/PulpitX/releases).
 
 ## Słowniki
 
