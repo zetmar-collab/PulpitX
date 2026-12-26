@@ -1,0 +1,63 @@
+name: Paczki Linux
+
+# Uruchamiane ręcznie. Gotowe pliki są w artefaktach przebiegu; do wydania dołącza się je osobno.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag lub gałąź do zbudowania, np. v0.3.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Starszy system = starsza glibc, więc paczki działają na większej liczbie dystrybucji.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Pakiety systemowe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev patchelf rpm xdg-utils file xvfb dbus-x11
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: npm ci
+      - run: npm run tauri build
+      - name: Zbierz pliki
+        run: |
+          mkdir paczki
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} paczki/ \;
+          cd paczki
+          for f in *' '*; do [ -e "$f" ] && mv "$f" "${f// /.}"; done
+          test "$(ls | wc -l)" -eq 3
+          sha256sum * | tee SHA256SUMS-linux.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paczki-linux
+          path: paczki
+          if-no-files-found: error
+      - name: Próbne uruchomienie
+        run: |
+          uruchom() {
+            code=0
+            timeout 20 xvfb-run -a dbus-run-session -- "$@" || code=$?
+            # 124 = program działał do końca limitu czasu.
+            echo "$1: kod $code"
+            test "$code" -eq 124
+          }
+          sudo apt-get install -y ./paczki/*.deb
+          uruchom pulpitx
+          chmod +x paczki/*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 uruchom ./paczki/*.AppImage
+          rpm -qip paczki/*.rpm
+          rpm -qp --requires paczki/*.rpm
