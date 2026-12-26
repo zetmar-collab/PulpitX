@@ -7,9 +7,10 @@
 //! - frontend nie potrzebuje uprawnień do tworzenia webview.
 
 use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use serde::Deserialize;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Url, Webview, WebviewUrl};
 use tauri_plugin_opener::OpenerExt;
 
@@ -94,6 +95,43 @@ pub fn classify(url: &Url) -> Nav {
         "about" | "blob" | "data" => Nav::Stay,
         "mailto" => Nav::External,
         _ => Nav::Block,
+    }
+}
+
+/// Strony osadzane w ramkach na x.com (wideo, captcha). WebKitGTK zgłasza także nawigację ramek
+/// i nie pozwala ich odróżnić od głównej strony, więc na Linuksie zostają w widoku.
+pub fn is_embed(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let path = url.path();
+    let on = |domain: &str| host_matches(host, domain);
+    (on("youtube.com") && path.starts_with("/embed/"))
+        || on("youtube-nocookie.com")
+        || on("player.vimeo.com")
+        || on("arkoselabs.com")
+        || on("hcaptcha.com")
+        || on("challenges.cloudflare.com")
+        || ((host == "www.google.com" || on("recaptcha.net")) && path.starts_with("/recaptcha/"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Popup {
+    /// Okienko logowania Google/Apple: musi się otworzyć, inaczej logowanie nie zadziała.
+    Allow,
+    /// Strona x.com: otwiera się w widoku X.
+    InView,
+    External,
+    Block,
+}
+
+/// Nowe okna. Do programu systemowego trafiają tylko adresy http(s) i mailto.
+pub fn classify_popup(url: &Url) -> Popup {
+    match (url.scheme(), url.host_str()) {
+        ("http" | "https", Some(host)) if is_auth_host(host) => Popup::Allow,
+        ("http" | "https", Some(host)) if is_x_host(host) => Popup::InView,
+        ("http" | "https", Some(_)) | ("mailto", _) => Popup::External,
+        _ => Popup::Block,
     }
 }
 
@@ -226,6 +264,7 @@ fn build(app: &AppHandle, layout: &Layout) -> Result<Webview, String> {
     let builder = WebviewBuilder::new(X_LABEL, WebviewUrl::External(url))
         .on_navigation(move |url| match classify(url) {
             Nav::Stay => true,
+            Nav::External if cfg!(target_os = "linux") && is_embed(url) => true,
             Nav::External => {
                 open_external(&nav_app, url);
                 false
@@ -233,13 +272,19 @@ fn build(app: &AppHandle, layout: &Layout) -> Result<Webview, String> {
             Nav::Block => false,
         })
         .on_new_window(move |url, _features| {
-            match url.host_str() {
-                // Okienko logowania Google/Apple musi się otworzyć, inaczej logowanie nie zadziała.
-                Some(host) if is_auth_host(host) => return NewWindowResponse::Allow,
-                _ => {}
-            }
-            if classify(&url) != Nav::Block {
-                open_external(&popup_app, &url);
+            match classify_popup(&url) {
+                Popup::Allow => return NewWindowResponse::Allow,
+                Popup::InView => {
+                    // Poza tym wywołaniem zwrotnym, żeby nie wchodzić w ten sam webview drugi raz.
+                    let app = popup_app.clone();
+                    std::thread::spawn(move || {
+                        if let Some(view) = app.get_webview(X_LABEL) {
+                            let _ = view.navigate(url);
+                        }
+                    });
+                }
+                Popup::External => open_external(&popup_app, &url),
+                Popup::Block => {}
             }
             NewWindowResponse::Deny
         })
@@ -302,63 +347,126 @@ pub fn set_sidebar(app: AppHandle, webview: Webview, layout: State<'_, Layout>, 
     Ok(clamped)
 }
 
-/// Skrypt wklejający tekst w pole posta na x.com. Niczego nie publikuje.
-pub fn insert_script(text: &str) -> String {
-    let literal = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
-    format!(
-        r#"(function (text) {{
-  function find() {{
-    var nodes = Array.prototype.slice.call(document.querySelectorAll(
-      '[data-testid^="tweetTextarea_"][contenteditable="true"], [data-testid^="tweetTextarea_"] [contenteditable="true"]'
-    )).filter(function (el) {{ return el.offsetParent !== null; }});
-    return nodes.length ? nodes[nodes.length - 1] : null;
-  }}
-  function put(el) {{
-    el.focus();
-    var data = new DataTransfer();
-    data.setData('text/plain', text);
-    var paste = new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }});
-    el.dispatchEvent(paste);
-    if (!paste.defaultPrevented) document.execCommand('insertText', false, text);
-  }}
-  var box = find();
-  if (box) {{ put(box); return 'inserted'; }}
-  var button = document.querySelector('[data-testid="SideNav_NewTweet_Button"]');
-  if (!button) return 'missing';
-  button.click();
-  var tries = 0;
-  var timer = setInterval(function () {{
-    tries += 1;
-    var next = find();
-    if (next) {{ clearInterval(timer); put(next); }}
-    else if (tries > 40) clearInterval(timer);
-  }}, 100);
-  return 'opening';
-}})({literal})"#
-    )
+const INSERT_JS: &str = include_str!("insert.js");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InsertMode {
+    /// Tylko do pustego pola.
+    Post,
+    /// Dopisuje do tekstu, który już jest w polu.
+    Append,
+    /// Dodaje kolejny post wątku.
+    Thread,
 }
 
-/// Wkleja tekst w pole posta w widoku X. Zwraca: inserted | opening | missing.
-#[tauri::command(async)]
-pub fn insert_into_x(app: AppHandle, webview: Webview, text: String) -> Result<String, String> {
-    ensure_main(&webview)?;
-    if text.trim().is_empty() {
-        return Err("Najpierw napisz post.".into());
+impl InsertMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Post => "post",
+            Self::Append => "append",
+            Self::Thread => "thread",
+        }
     }
-    let view = app
-        .get_webview(X_LABEL)
-        .ok_or_else(|| "Widok X nie jest otwarty.".to_string())?;
+}
+
+/// Skrypt wklejający tekst w pole posta na x.com. Niczego nie publikuje.
+pub fn insert_script(text: &str, mode: InsertMode) -> String {
+    let literal = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
+    format!("{}({literal}, \"{}\")", INSERT_JS.trim_end(), mode.as_str())
+}
+
+fn eval_status(view: &Webview, script: String) -> Result<String, String> {
     let (tx, rx) = mpsc::channel();
-    view.eval_with_callback(insert_script(&text), move |result| {
+    view.eval_with_callback(script, move |result| {
         let _ = tx.send(result);
     })
     .map_err(|e| format!("Nie udało się wstawić tekstu: {e}"))?;
     let raw = rx
         .recv_timeout(Duration::from_secs(4))
         .map_err(|_| "X nie odpowiedział.".to_string())?;
-    let status = serde_json::from_str::<String>(&raw).unwrap_or(raw);
-    let _ = view.set_focus();
-    Ok(status)
+    Ok(serde_json::from_str::<String>(&raw).unwrap_or(raw))
+}
+
+/// Grafika do posta: typ MIME i treść w base64.
+#[derive(Debug, serde::Deserialize)]
+pub struct Media {
+    mime: String,
+    data: String,
+}
+
+const MAX_MEDIA: usize = 4;
+/// 15 MB (limit GIF na X) w base64, z zapasem.
+const MAX_MEDIA_CHARS: usize = 21 * 1024 * 1024;
+const CHUNK: usize = 512 * 1024;
+
+fn check_media(media: &[Media]) -> Result<(), String> {
+    if media.len() > MAX_MEDIA {
+        return Err("X przyjmuje najwyżej 4 grafiki w poście.".into());
+    }
+    let valid = media.iter().all(|m| {
+        matches!(m.mime.as_str(), "image/jpeg" | "image/png" | "image/webp" | "image/gif")
+            && m.data.len() <= MAX_MEDIA_CHARS
+            && m.data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    });
+    if valid { Ok(()) } else { Err("Nieprawidłowy plik grafiki.".into()) }
+}
+
+/// Skrypty przekazujące grafiki stronie w kawałkach, bo jeden wielomegabajtowy skrypt może nie przejść.
+/// `check_media` pilnuje, że w treści są tylko znaki base64.
+fn media_scripts(media: &[Media]) -> Vec<String> {
+    let mut out = vec!["window.__pulpitxMedia=[];'ok'".to_string()];
+    for (i, m) in media.iter().enumerate() {
+        out.push(format!("window.__pulpitxMedia.push({{mime:\"{}\",data:\"\"}});'ok'", m.mime));
+        for start in (0..m.data.len()).step_by(CHUNK) {
+            let part = &m.data[start..m.data.len().min(start + CHUNK)];
+            out.push(format!("window.__pulpitxMedia[{i}].data+=\"{part}\";'ok'"));
+        }
+    }
+    out
+}
+
+/// Wkleja tekst i grafiki w pole posta w widoku X. Zwraca: inserted | noimage | busy | loading | missing.
+#[tauri::command(async)]
+pub fn insert_into_x(
+    app: AppHandle,
+    webview: Webview,
+    text: String,
+    mode: InsertMode,
+    media: Vec<Media>,
+) -> Result<String, String> {
+    ensure_main(&webview)?;
+    check_media(&media)?;
+    if text.trim().is_empty() && media.is_empty() {
+        return Err("Najpierw napisz post.".into());
+    }
+    let view = app
+        .get_webview(X_LABEL)
+        .ok_or_else(|| "Widok X nie jest otwarty.".to_string())?;
+    // Widok może akurat pokazywać logowanie Google lub Apple; tam tekst nie może trafić.
+    let on_x = view.url().is_ok_and(|url| url.host_str().is_some_and(is_x_host));
+    if !on_x {
+        return Err("Po prawej nie ma teraz strony X. Dokończ logowanie albo kliknij „Strona główna X”.".into());
+    }
+    for script in media_scripts(&media) {
+        if eval_status(&view, script)? != "ok" {
+            return Err("Nie udało się przekazać grafiki do X.".into());
+        }
+    }
+    let mut status = eval_status(&view, insert_script(&text, mode))?;
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while status == "opening" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(150));
+        status = eval_status(&view, "window.__pulpitxInsert".into())?;
+    }
+    match status.as_str() {
+        "inserted" | "noimage" => {
+            let _ = view.set_focus();
+            Ok(status)
+        }
+        "busy" | "loading" => Ok(status),
+        _ => Ok("missing".into()),
+    }
 }
 
 /// Otwiera x.com/home w przeglądarce systemowej.
@@ -376,6 +484,17 @@ mod tests {
 
     fn nav(url: &str) -> Nav {
         classify(&Url::parse(url).unwrap())
+    }
+
+    #[test]
+    fn media_is_checked_and_sent_in_chunks() {
+        let item = |mime: &str, data: String| Media { mime: mime.into(), data };
+        assert!(check_media(&[item("image/png", "aGVq+/==".into())]).is_ok());
+        assert!(check_media(&[item("image/svg+xml", "aGVq".into())]).is_err());
+        assert!(check_media(&[item("image/png", "\";alert(1);\"".into())]).is_err());
+        assert!(check_media(&(0..5).map(|_| item("image/png", "aa".into())).collect::<Vec<_>>()).is_err());
+        assert_eq!(media_scripts(&[]).len(), 1);
+        assert_eq!(media_scripts(&[item("image/png", "a".repeat(CHUNK + 1))]).len(), 4);
     }
 
     #[test]
@@ -418,7 +537,29 @@ mod tests {
 
     #[test]
     fn insert_script_escapes_text() {
-        let script = insert_script("a\"); alert(1); (\"\n</script>");
-        assert!(script.contains(r#"("a\"); alert(1); (\"\n</script>")"#));
+        let script = insert_script("a\"); alert(1); (\"\n</script>", InsertMode::Post);
+        assert!(script.contains(r#"("a\"); alert(1); (\"\n</script>", "post")"#));
+    }
+
+    #[test]
+    fn popups_only_open_safe_addresses() {
+        let popup = |url: &str| classify_popup(&Url::parse(url).unwrap());
+        assert_eq!(popup("https://accounts.google.com/gsi/select"), Popup::Allow);
+        assert_eq!(popup("https://x.com/tos"), Popup::InView);
+        assert_eq!(popup("https://example.com"), Popup::External);
+        assert_eq!(popup("mailto:a@b.pl"), Popup::External);
+        for url in ["data:text/html,x", "about:blank", "blob:https://x.com/1", "file:///C:/x", "ms-settings:privacy"] {
+            assert_eq!(popup(url), Popup::Block, "{url}");
+        }
+    }
+
+    #[test]
+    fn embeds_are_recognised() {
+        let embed = |url: &str| is_embed(&Url::parse(url).unwrap());
+        assert!(embed("https://www.youtube.com/embed/abc"));
+        assert!(embed("https://client-api.arkoselabs.com/fc/gc"));
+        assert!(!embed("https://www.youtube.com/watch?v=abc"));
+        assert!(!embed("https://www.google.com/search?q=x"));
+        assert!(!embed("https://notyoutube.com/embed/abc"));
     }
 }

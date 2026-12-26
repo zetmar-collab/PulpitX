@@ -66,4 +66,28 @@ describe("styleIssues", () => {
   test("linki i konta są pomijane", () => {
     expect(styleIssues("Zobacz https://x.com/a,b oraz @ala_ola")).toEqual([]);
   });
+
+  test("link i nazwa typu iPhone na początku zdania zostają bez zmian", () => {
+    for (const text of ["Czytaj dalej! https://example.com", "Zobacz. example.com", "Mój telefon. iPhone też"]) {
+      expect(styleIssues(text)).toEqual([]);
+    }
+    expect(fixAll("Czytaj! dalej https://example.com")).toBe("Czytaj! Dalej https://example.com");
+  });
+
+  test("przecinek nie rozbija wyrażeń typu „na temat której”", () => {
+    expect(styleIssues("Rozmowa, na temat której piszę.")).toEqual([]);
+    expect(messages("Znam temat który lubisz.")).toHaveLength(1);
+  });
+
+  test("polskie reguły nie działają na tekście angielskim", () => {
+    expect(styleIssues("I like aby and ale", { lang: "en" })).toEqual([]);
+    expect(styleIssues("I like pale ale", { lang: "both" })).toEqual([]);
+    expect(styleIssues("Idę ale wracam", { lang: "both" })).toHaveLength(1);
+  });
+
+  test("spacja przy kursorze nie jest zgłaszana w trakcie pisania", () => {
+    expect(styleIssues("piszę ", { cursor: 6 })).toEqual([]);
+    expect(styleIssues("piszę ", { cursor: 2 })).toHaveLength(1);
+    expect(styleIssues("piszę ")).toHaveLength(1);
+  });
 });

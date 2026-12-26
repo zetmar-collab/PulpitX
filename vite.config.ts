@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
@@ -7,6 +8,10 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  resolve: {
+    // twitter-text ciągnie polyfille dla starych przeglądarek; to samo ustawienie jest w vitest.config.ts.
+    alias: [{ find: /^core-js\/modules\/.*$/, replacement: fileURLToPath(new URL("./src/empty.js", import.meta.url)) }],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

@@ -49,6 +49,23 @@ describe("splitThread", () => {
   });
 });
 
+describe("długie wątki", () => {
+  test("ponad 99 postów też mieści się w limicie razem z numeracją", () => {
+    const parts = splitThread("a ".repeat(16_000), { numbering: true });
+    expect(parts.length).toBeGreaterThan(99);
+    for (const part of parts) expect(postLength(part)).toBeLessThanOrEqual(POST_LIMIT);
+  });
+
+  test("limit Premium dzieli długi tekst szybko i niczego nie gubi", () => {
+    const text = sentence.repeat(900).trim();
+    const start = performance.now();
+    const parts = splitThread(text, { numbering: false, limit: 25_000 });
+    expect(performance.now() - start).toBeLessThan(3000);
+    expect(parts).toHaveLength(3);
+    expect(normalize(parts.join(" "))).toBe(normalize(text));
+  });
+});
+
 test("odmiana liczby postów", () => {
   expect([1, 2, 5, 12, 22, 25].map(postsLabel)).toEqual(["1 post", "2 posty", "5 postów", "12 postów", "22 posty", "25 postów"]);
 });

@@ -19,7 +19,6 @@ const EN_DIC: &str = include_str!("../dictionaries/en.dic");
 
 const MAX_WORDS: usize = 600;
 const MAX_WORD_LEN: usize = 64;
-const MAX_SUGGESTED: usize = 12;
 const MAX_SUGGESTIONS: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -88,24 +87,25 @@ impl Engines {
         merged
     }
 
-    /// Dla każdego słowa: `None` gdy poprawne, `Some(podpowiedzi)` gdy nie.
-    pub fn check(&self, words: &[String], lang: Lang) -> Result<Vec<Option<Vec<String>>>, String> {
+    /// Dla każdego słowa: czy jest poprawne. Szybkie, bo nie liczy podpowiedzi.
+    pub fn check(&self, words: &[String], lang: Lang) -> Result<Vec<bool>, String> {
+        if words.len() > MAX_WORDS {
+            return Err("Za dużo słów naraz.".into());
+        }
         let dicts = self.dictionaries(lang)?;
-        let mut suggested = 0;
         Ok(words
             .iter()
-            .take(MAX_WORDS)
-            .map(|word| {
-                if word.chars().count() > MAX_WORD_LEN || dicts.iter().any(|d| d.check(word)) {
-                    return None;
-                }
-                if suggested >= MAX_SUGGESTED {
-                    return Some(Vec::new());
-                }
-                suggested += 1;
-                Some(self.suggestions(&dicts, lang, word))
-            })
+            .map(|word| word.chars().count() > MAX_WORD_LEN || dicts.iter().any(|d| d.check(word)))
             .collect())
+    }
+
+    /// Podpowiedzi dla jednego słowa. Dla polskiego to zwykle 0,1–0,2 s.
+    pub fn suggest(&self, word: &str, lang: Lang) -> Result<Vec<String>, String> {
+        if word.chars().count() > MAX_WORD_LEN {
+            return Ok(Vec::new());
+        }
+        let dicts = self.dictionaries(lang)?;
+        Ok(self.suggestions(&dicts, lang, word))
     }
 }
 
@@ -139,9 +139,20 @@ pub fn spell_check(
     engines: State<'_, Engines>,
     words: Vec<String>,
     lang: Lang,
-) -> Result<Vec<Option<Vec<String>>>, String> {
+) -> Result<Vec<bool>, String> {
     ensure_main(&webview)?;
     engines.check(&words, lang)
+}
+
+#[tauri::command(async)]
+pub fn spell_suggest(
+    webview: Webview,
+    engines: State<'_, Engines>,
+    word: String,
+    lang: Lang,
+) -> Result<Vec<String>, String> {
+    ensure_main(&webview)?;
+    engines.suggest(&word, lang)
 }
 
 #[cfg(test)]
@@ -158,21 +169,18 @@ mod tests {
         let result = engines
             .check(&words(&["zażółć", "gęślą", "jaźń", "dzienkuje"]), Lang::Pl)
             .unwrap();
-        assert_eq!(result[0], None);
-        assert_eq!(result[1], None);
-        assert_eq!(result[2], None);
-        assert!(result[3].as_ref().unwrap().contains(&"dziękuje".to_string()));
+        assert_eq!(result, [true, true, true, false]);
+        let suggested = engines.suggest("dzienkuje", Lang::Pl).unwrap();
+        assert!(suggested.contains(&"dziękuje".to_string()));
+        assert!(suggested.len() <= MAX_SUGGESTIONS);
     }
 
     #[test]
     fn both_languages_accept_either() {
         let engines = Engines::default();
         let result = engines.check(&words(&["hello", "kot", "spelinng"]), Lang::Both).unwrap();
-        assert_eq!(result[0], None);
-        assert_eq!(result[1], None);
-        assert!(result[2].is_some());
-        let english_only = engines.check(&words(&["żółw"]), Lang::En).unwrap();
-        assert!(english_only[0].is_some());
+        assert_eq!(result, [true, true, false]);
+        assert_eq!(engines.check(&words(&["żółw"]), Lang::En).unwrap(), [false]);
     }
 
     #[test]
@@ -185,10 +193,8 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_are_limited() {
+    fn too_many_words_are_an_error_not_correct() {
         let engines = Engines::default();
-        let many: Vec<String> = (0..20).map(|i| format!("qqqzz{i}x")).collect();
-        let result = engines.check(&many, Lang::Pl).unwrap();
-        assert!(result.iter().all(Option::is_some));
+        assert!(engines.check(&vec!["qqqzz".to_string(); MAX_WORDS + 1], Lang::En).is_err());
     }
 }

@@ -6,6 +6,8 @@ export type Issue = {
   word: string;
   index: number;
   suggestions: string[];
+  /** Podpowiedzi jeszcze się liczą. */
+  pending?: boolean;
 };
 
 export type Candidate = {

@@ -9,12 +9,29 @@ beforeEach(() => {
 });
 
 describe("klient pisowni", () => {
-  test("wysyła unikalne słowa w NFC i składa wynik", async () => {
-    const { checkSpelling } = await import("./client");
-    invoke.mockResolvedValueOnce([null, ["Kraków"]]);
+  test("wysyła unikalne słowa w NFC, a podpowiedzi dociąga osobno", async () => {
+    const { checkSpelling, suggestFor } = await import("./client");
+    invoke.mockResolvedValueOnce([true, false]);
     const issues = await checkSpelling("kot krakuf kot", "pl", new Set());
     expect(invoke).toHaveBeenCalledWith("spell_check", { words: ["kot", "krakuf"], lang: "pl" });
-    expect(issues).toEqual([{ word: "krakuf", index: 4, suggestions: ["Kraków"] }]);
+    expect(issues).toEqual([{ word: "krakuf", index: 4, suggestions: [], pending: true }]);
+
+    invoke.mockResolvedValueOnce(["Kraków"]);
+    expect(await suggestFor("krakuf", "pl")).toEqual(["Kraków"]);
+    expect(await suggestFor("krakuf", "pl")).toEqual(["Kraków"]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+
+    invoke.mockResolvedValueOnce([true, false]);
+    expect(await checkSpelling("kot krakuf", "pl", new Set())).toEqual([{ word: "krakuf", index: 4, suggestions: ["Kraków"] }]);
+  });
+
+  test("słowa ponad jedną paczkę też są sprawdzane", async () => {
+    const { checkSpelling, BATCH } = await import("./client");
+    invoke.mockImplementation(async (_name: string, args: { words: string[] }) => args.words.map(() => false));
+    const word = (i: number) => "x" + [...String(i)].map((c) => "abcdefghij"[Number(c)]).join("");
+    const text = Array.from({ length: BATCH * 2 + 5 }, (_, i) => word(i)).join(" ");
+    expect(await checkSpelling(text, "pl", new Set())).toHaveLength(BATCH * 2 + 5);
+    expect(invoke).toHaveBeenCalledTimes(3);
   });
 
   test("tekst bez słów nie woła Rust", async () => {

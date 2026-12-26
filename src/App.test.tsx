@@ -86,7 +86,7 @@ describe("App", () => {
     type("Zdanie numer jeden jest tutaj. ".repeat(20));
     fireEvent.click(screen.getByRole("button", { name: "Wątek" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: /Wątek: 3 posty/ })).toBeTruthy());
-    expect(screen.getAllByRole("button", { name: "Kopiuj" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^Kopiuj post \d$/ })).toHaveLength(3);
   });
 
   test("szablon wstawia się w miejscu kursora", async () => {
@@ -113,5 +113,117 @@ describe("App", () => {
     type("Myślę że kot");
     fireEvent.click(await screen.findByRole("button", { name: "Popraw" }));
     expect(editor().value).toBe("Myślę, że kot");
+  });
+
+  test("Cofnij po napisaniu nowego tekstu nie gubi nowego tekstu", () => {
+    render(<App />);
+    type("stary");
+    fireEvent.click(screen.getByRole("button", { name: "Wyczyść" }));
+    type("nowy ważny");
+    fireEvent.click(screen.getByRole("button", { name: "Cofnij" }));
+    expect(editor().value).toBe("stary");
+    expect(screen.getByRole("button", { name: /^nowy ważny/ })).toBeTruthy();
+  });
+
+  test("ignorowane słowo zostaje do końca sesji, także po Wyczyść", async () => {
+    render(<App />);
+    type("krakuf");
+    fireEvent.click(await screen.findByRole("button", { name: "Ignoruj" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wyczyść" }));
+    type("krakuf kot warszafa");
+    await screen.findByRole("button", { name: "Warszawa" });
+    expect(screen.queryByRole("button", { name: "Kraków" })).toBeNull();
+  });
+
+  test("wczytany szkic zapisuje się w miejscu, a zapis można cofnąć", () => {
+    render(<App />);
+    type("wersja 1");
+    fireEvent.click(screen.getByRole("button", { name: "Zachowaj szkic" }));
+    type("wersja 2");
+    fireEvent.click(screen.getByRole("button", { name: "Zapisz zmiany w szkicu" }));
+    expect(screen.getByText("Szkice (1)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^wersja 2/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cofnij" }));
+    expect(screen.getByRole("button", { name: /^wersja 1/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Zapisz jako nowy" }));
+    expect(screen.getByText("Szkice (2)")).toBeTruthy();
+  });
+
+  test("po ręcznym wyczyszczeniu edytora nowy post nie nadpisuje szkicu", () => {
+    render(<App />);
+    type("pierwszy post");
+    fireEvent.click(screen.getByRole("button", { name: "Zachowaj szkic" }));
+    type("");
+    type("drugi post");
+    fireEvent.click(screen.getByRole("button", { name: "Zachowaj szkic" }));
+    expect(screen.getByText("Szkice (2)")).toBeTruthy();
+  });
+
+  test("usunięty szkic można przywrócić", () => {
+    render(<App />);
+    type("do kosza");
+    fireEvent.click(screen.getByRole("button", { name: "Zachowaj szkic" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Usuń szkic/ }));
+    expect(screen.queryByText("Szkice (1)")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cofnij" }));
+    expect(screen.getByText("Szkice (1)")).toBeTruthy();
+  });
+
+  test("nieudany zapis nie udaje sukcesu", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("brak miejsca");
+    });
+    render(<App />);
+    type("tekst");
+    fireEvent.click(screen.getByRole("button", { name: "Zachowaj szkic" }));
+    expect(screen.queryByText("Szkic zapisany na tym komputerze.")).toBeNull();
+    expect(screen.getByText(/Nie udało się zapisać szkicu/)).toBeTruthy();
+    expect(screen.getByText(/zmiany znikną po zamknięciu/)).toBeTruthy();
+    spy.mockRestore();
+  });
+
+  test("uszkodzony zapis: ostrzeżenie i odłożony oryginał", () => {
+    localStorage.setItem("pulpitx.drafts", "{uszkodzony");
+    render(<App />);
+    expect(localStorage.getItem("pulpitx.drafts.uszkodzone")).toBe("{uszkodzony");
+    fireEvent.click(screen.getByRole("button", { name: "Rozumiem" }));
+    cleanup();
+    render(<App />);
+    expect(screen.queryByRole("button", { name: "Rozumiem" })).toBeNull();
+  });
+
+  test("minione przypomnienie czeka w oknie, aż użytkownik je zamknie", () => {
+    localStorage.setItem("pulpitx.reminders", JSON.stringify([{ id: "1", at: 1000, text: "zaległy post", done: false }]));
+    render(<App />);
+    type("cokolwiek");
+    expect(screen.getByText(/Pora na post/)).toBeTruthy();
+    cleanup();
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Zamknij" }));
+    expect(screen.queryByText(/Pora na post/)).toBeNull();
+    expect(JSON.parse(localStorage.getItem("pulpitx.reminders")!)[0].done).toBe(true);
+  });
+
+  test("przypomnienie odzywa się o czasie", () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem("pulpitx.reminders", JSON.stringify([{ id: "1", at: Date.now() + 60_000, text: "za minutę", done: false }]));
+      render(<App />);
+      expect(screen.queryByText(/Pora na post/)).toBeNull();
+      act(() => void vi.advanceTimersByTime(76_000));
+      expect(screen.getByText(/Pora na post/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("limit Premium zmienia licznik i jest zapamiętany", () => {
+    render(<App />);
+    fireEvent.click(screen.getByLabelText(/konto Premium/));
+    type("a".repeat(300));
+    expect(screen.getByText("300 / 25000")).toBeTruthy();
+    cleanup();
+    render(<App />);
+    expect(screen.getByText("300 / 25000")).toBeTruthy();
   });
 });

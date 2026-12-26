@@ -1,4 +1,4 @@
-import { coveredRanges } from "./text";
+import { coveredRanges, type Lang } from "./text";
 
 /** Uwaga stylistyczna. `original` musi nadal stać na `index`, żeby poprawka się zastosowała. */
 export type StyleIssue = {
@@ -85,6 +85,9 @@ const COMPOUND = new Set([
   "nawet",
   "właśnie",
   "jedynie",
+  // „pale ale” to piwo, nie spójnik.
+  "pale",
+  "ginger",
 ]);
 
 const ABBREVIATIONS = new Set([
@@ -123,7 +126,28 @@ const ABBREVIATIONS = new Set([
   "etc",
 ]);
 
-type Rule = (text: string) => StyleIssue[];
+export type StyleOptions = {
+  lang?: Lang;
+  /** Pozycja kursora: spacji, którą właśnie wpisano, nie zgłaszamy. */
+  cursor?: number | null;
+  limit?: number;
+};
+
+type Context = { lang: Lang; cursor: number | null; covered: (index: number) => boolean };
+type Rule = (text: string, context: Context) => StyleIssue[];
+
+// „na temat której”, „w trakcie którego”: przecinek stoi przed całym wyrażeniem, nie przed „który”.
+const BEFORE_WHICH =
+  /(?:^|[^\p{L}])(?:na temat|na podstawie|na rzecz|na czele|na mocy|w czasie|w trakcie|w ciągu|w celu|w ramach|w wyniku|w imieniu|w sprawie|w przypadku|w obronie|w skład|w zależności od|w stosunku do|z powodu|z pomocą|za pomocą|przy pomocy|pod względem|ze względu na)$/iu;
+
+const POLISH = /[ąćęłńóśźż]|(?<!\p{L})(?:się|nie|jest|w|z|na|jak|czy)(?!\p{L})/iu;
+
+/** Zdanie, w którym stoi dany indeks. */
+function sentenceAt(text: string, index: number): string {
+  const start = Math.max(...[".", "!", "?", "\n"].map((mark) => text.lastIndexOf(mark, index - 1))) + 1;
+  const rest = text.slice(index).search(/[.!?\n]/);
+  return text.slice(start, rest < 0 ? undefined : index + rest);
+}
 
 function each(text: string, pattern: RegExp, make: (match: RegExpMatchArray) => StyleIssue | null): StyleIssue[] {
   const out: StyleIssue[] = [];
@@ -181,20 +205,22 @@ const repeatedMarks: Rule = (text) =>
     message: m[1] === "!" ? "Kilka wykrzykników z rzędu." : "Kilka znaków zapytania z rzędu.",
   }));
 
-const trailingSpace: Rule = (text) =>
-  each(text, /(?<=\S)[ \t]+$/gm, (m) => ({
-    index: m.index ?? 0,
-    original: m[0],
-    replacement: "",
-    message: "Spacja na końcu linii.",
-  }));
+const trailingSpace: Rule = (text, { cursor }) =>
+  each(text, /(?<=\S)[ \t]+$/gm, (m) => {
+    const index = m.index ?? 0;
+    if (cursor !== null && cursor > index && cursor <= index + m[0].length) return null;
+    return { index, original: m[0], replacement: "", message: "Spacja na końcu linii." };
+  });
 
-const lowercaseSentence: Rule = (text) =>
+const lowercaseSentence: Rule = (text, { covered }) =>
   each(text, new RegExp(`([${LETTER}\\d]*)([.!?])([ \\t]+)(\\p{Ll})`, "gu"), (m) => {
     const before = m[1].toLocaleLowerCase("pl");
     const index = (m.index ?? 0) + m[1].length;
     if (m[2] === "." && (ABBREVIATIONS.has(before) || /^\d+$/.test(before) || text[index - 1] === ".")) return null;
     if (text.slice(Math.max(0, index - 2), index + 1).includes("..")) return null;
+    // Link albo konto na początku zdania oraz nazwy typu „iPhone” zostają bez zmian.
+    const letterAt = index + m[2].length + m[3].length;
+    if (covered(letterAt) || /^\p{Ll}+\p{Lu}/u.test(text.slice(letterAt))) return null;
     return {
       index,
       original: `${m[2]}${m[3]}${m[4]}`,
@@ -203,8 +229,9 @@ const lowercaseSentence: Rule = (text) =>
     };
   });
 
-const missingComma: Rule = (text) =>
-  each(
+const missingComma: Rule = (text, { lang }) => {
+  if (lang === "en") return [];
+  return each(
     text,
     new RegExp(`([${LETTER}]+)([ \\t]+)(${CONJUNCTIONS.join("|")})(?![${LETTER}])`, "giu"),
     (m) => {
@@ -212,6 +239,8 @@ const missingComma: Rule = (text) =>
       const conj = m[3].toLocaleLowerCase("pl");
       if (COMPOUND.has(previous) || CONJUNCTIONS.includes(previous)) return null;
       const index = (m.index ?? 0) + m[1].length;
+      if (conj.startsWith("któr") && BEFORE_WHICH.test(text.slice(Math.max(0, index - 40), index))) return null;
+      if (lang === "both" && !POLISH.test(sentenceAt(text, index + m[2].length))) return null;
       return {
         index,
         original: `${m[2]}${m[3]}`,
@@ -220,6 +249,7 @@ const missingComma: Rule = (text) =>
       };
     },
   );
+};
 
 const RULES: Rule[] = [
   doubleSpace,
@@ -233,13 +263,14 @@ const RULES: Rule[] = [
 ];
 
 /** Proste, lokalne reguły stylu i interpunkcji. To podpowiedzi, nie pełna korekta gramatyczna. */
-export function styleIssues(text: string, limit = 20): StyleIssue[] {
+export function styleIssues(text: string, { lang = "pl", cursor = null, limit = 20 }: StyleOptions = {}): StyleIssue[] {
   if (!text.trim()) return [];
   const ranges = coveredRanges(text);
-  const skip = (index: number) => ranges.some(([start, end]) => index >= start && index < end);
+  const covered = (index: number) => ranges.some(([start, end]) => index >= start && index < end);
+  const context: Context = { lang, cursor, covered };
   const seen = new Set<string>();
-  return RULES.flatMap((rule) => rule(text))
-    .filter((issue) => !skip(issue.index))
+  return RULES.flatMap((rule) => rule(text, context))
+    .filter((issue) => !covered(issue.index))
     .sort((a, b) => a.index - b.index)
     .filter((issue) => {
       const key = `${issue.index}:${issue.message}`;

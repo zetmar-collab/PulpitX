@@ -1,8 +1,8 @@
 [package]
 name = "pulpitx"
-version = "0.2.1"
+version = "0.3.0"
 description = "Pulpit do konta X ze sprawdzaniem pisowni"
-authors = ["you"]
+authors = ["zetmar-collab"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -18,13 +18,21 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["unstable"] }
+tauri = { version = "2", features = ["unstable", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 spellbook = "0.4.2"
 tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+# Asystent AI: Claude przez oficjalne SDK, Ollama przez lokalne HTTP.
+anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
+# Klucz API trzymamy w magazynie systemowym (Menedżer poświadczeń / Secret Service).
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 # Słownik ładuje się szybko także w trybie deweloperskim.
 [profile.dev.package.spellbook]
@@ -41,3 +49,4 @@ strip = true
 # Linux: układ edytora i widoku X w jednym oknie GTK (patrz timeline.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }

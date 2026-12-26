@@ -10,12 +10,20 @@ type Props = {
 
 /** Uchwyt do zmiany szerokości panelu edytora (mysz, klawiatura, dwuklik = domyślna). */
 export function Splitter({ width, max, onResize, onCommit }: Props) {
-  const drag = useRef<{ startX: number; startWidth: number; last: number } | null>(null);
+  const drag = useRef<{ startX: number; startWidth: number; last: number; moved: boolean } | null>(null);
 
   function step(delta: number) {
     const next = width + delta;
     onResize(next);
     onCommit(next);
+  }
+
+  /** Koniec przeciągania, także gdy system przerwie gest (pointercancel). */
+  function finish() {
+    if (!drag.current) return;
+    const { last, moved } = drag.current;
+    drag.current = null;
+    if (moved) onCommit(last);
   }
 
   return (
@@ -32,21 +40,18 @@ export function Splitter({ width, max, onResize, onCommit }: Props) {
       style={{ left: `${width - 6}px` }}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { startX: event.clientX, startWidth: width, last: width };
+        drag.current = { startX: event.clientX, startWidth: width, last: width, moved: false };
       }}
       onPointerMove={(event) => {
         if (!drag.current) return;
         const next = drag.current.startWidth + event.clientX - drag.current.startX;
         drag.current.last = next;
+        drag.current.moved = true;
         onResize(next);
       }}
-      onPointerUp={(event) => {
-        if (!drag.current) return;
-        const last = drag.current.last;
-        drag.current = null;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-        onCommit(last);
-      }}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onLostPointerCapture={finish}
       onDoubleClick={() => {
         onResize(DEFAULT_SIDEBAR);
         onCommit(DEFAULT_SIDEBAR);

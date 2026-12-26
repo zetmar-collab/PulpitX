@@ -46,9 +46,9 @@ export function ProofPanel(props: Props) {
           : spellCount(issues.length);
 
   return (
-    <section className="proof" aria-live="polite">
+    <section className="proof">
       <h2>Pisownia</h2>
-      <p className={dictionary === "error" ? "status bad" : "status"}>{status}</p>
+      <p className={dictionary === "error" ? "status bad" : "status"} role="status">{status}</p>
       {dictionary === "error" && (
         <button type="button" className="ghost" onClick={props.onRetry}>
           Wczytaj słownik ponownie
@@ -78,7 +78,7 @@ export function ProofPanel(props: Props) {
                   ))}
                 </div>
               ) : (
-                <p className="quiet">Brak podpowiedzi.</p>
+                <p className="quiet">{issue.pending ? "Szukam podpowiedzi…" : "Brak podpowiedzi."}</p>
               )}
             </li>
           ))}

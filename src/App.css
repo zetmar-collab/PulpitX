@@ -197,6 +197,7 @@ summary:focus-visible,
 }
 
 .notice {
+  flex-shrink: 0;
   min-height: 1.3rem;
   font-size: 0.86rem;
 }
@@ -465,4 +466,250 @@ summary:focus-visible,
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   border: 0;
+}
+
+/* --- komunikaty, które trzeba zamknąć --- */
+
+.alert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.8rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.75rem;
+  border-radius: 12px;
+  background: rgba(255, 180, 162, 0.16);
+  border: 1px solid rgba(255, 180, 162, 0.5);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.alert > span:first-child {
+  flex: 1 1 12rem;
+}
+
+.alert button {
+  padding: 0.25rem 0.7rem;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.list li.active {
+  border-color: #e7b39a;
+}
+
+.list .row-actions button,
+.lang button {
+  font-size: 0.86rem;
+}
+
+.draft {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.list .inline-form {
+  flex-basis: 100%;
+}
+
+.lang {
+  flex-wrap: wrap;
+}
+
+.thread-parts li.done {
+  opacity: 0.65;
+}
+
+select {
+  font: inherit;
+  max-width: 100%;
+  border: 1px solid #5c5148;
+  border-radius: 10px;
+  padding: 0.3rem 0.5rem;
+  background: #2f2822;
+  color: #f6efe6;
+}
+
+select:focus-visible {
+  outline: 2px solid #e7b39a;
+  outline-offset: 2px;
+}
+
+.settings {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.settings .check {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+
+/* --- kalendarz tygodnia --- */
+
+.week {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.week > li {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  border-left: 3px solid rgba(243, 234, 223, 0.18);
+}
+
+.week > li.today {
+  border-left-color: #e7b39a;
+}
+
+.week > li > .part-row strong {
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+/* --- podgląd posta, w kolorach ciemnego motywu X --- */
+
+.x-posts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000;
+  color: #e7e9ea;
+}
+
+.x-post {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.8rem;
+}
+
+.x-post + .x-post {
+  border-top: 1px solid #2f3336;
+}
+
+.x-avatar {
+  flex: 0 0 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #536471;
+}
+
+.x-body {
+  min-width: 0;
+}
+
+.x-author,
+.x-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.x-author span {
+  color: #8b98a5;
+}
+
+.x-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.x-link {
+  color: #1d9bf0;
+}
+
+.x-more {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #1d9bf0;
+}
+
+.ai-result {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.65rem 0.7rem;
+  border-radius: 14px;
+  border: 1px solid rgba(231, 179, 154, 0.35);
+}
+
+.ai-result .part-row button {
+  margin-left: 0.35rem;
+}
+
+.crash {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 3rem 1.5rem;
+  color: #f6efe6;
+}
+
+/* --- grafiki --- */
+
+.thumbs {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.thumbs li {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: #2f2822;
+  text-align: center;
+}
+
+.thumbs img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.thumbs button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 1;
+}
+
+.x-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(40%, 1fr));
+  gap: 2px;
+  margin-top: 0.6rem;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.x-media img {
+  width: 100%;
+  max-height: 260px;
+  object-fit: cover;
 }
