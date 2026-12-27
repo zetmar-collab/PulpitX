@@ -1,6 +1,6 @@
 [package]
 name = "pulpitx"
-version = "0.3.0"
+version = "0.3.1"
 license = "MIT"
 description = "Pulpit do konta X ze sprawdzaniem pisowni"
 authors = ["zetmar-collab"]

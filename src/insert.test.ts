@@ -111,3 +111,55 @@ test("bez pola pliku tekst zostaje, a status mówi o braku grafiki", () => {
   expect(insert("tekst", "post")).toBe("noimage");
   expect(boxes()).toEqual(["tekst"]);
 });
+
+// Nowy układ X (grudzień 2026): <textarea> bez data-testid.
+const PLUS = '<button aria-label="Dodaj kolejny wpis"><svg><path d="M13 4v7h7v2h-7v7h-2v-7H4v-2h7V4z"/></svg></button>';
+const area = (extra = "") => `<div class="c"><textarea></textarea>${extra}<input type="file" accept="image/png">${PLUS}<button class="send">Wpis</button></div>`;
+const values = () => [...document.querySelectorAll("textarea")].map((el) => el.value);
+const onHome = (path = "/home") => window.history.replaceState(null, "", path);
+
+test("nowy układ: tekst trafia do pola na stronie głównej, a zajęte pole jest chronione", () => {
+  onHome();
+  document.body.innerHTML = area();
+  const changed = vi.fn();
+  document.querySelector("textarea")!.addEventListener("input", changed);
+  expect(insert("linia 1\nlinia 2", "post")).toBe("inserted");
+  expect(values()).toEqual(["linia 1\nlinia 2"]);
+  expect(changed).toHaveBeenCalled();
+  expect(insert("inny", "post")).toBe("busy");
+  expect(insert(" i dalej", "append")).toBe("inserted");
+  expect(values()).toEqual(["linia 1\nlinia 2 i dalej"]);
+});
+
+test("nowy układ: + przenosi wątek do okna i nic nie jest publikowane", () => {
+  onHome();
+  document.body.innerHTML = area();
+  const send = vi.fn();
+  document.querySelector(".send")!.addEventListener("click", send);
+  insert("pierwszy", "post");
+  document.querySelector("[aria-label]")!.addEventListener("click", () => {
+    document.querySelector("textarea")!.value = "";
+    setTimeout(() => {
+      document.body.insertAdjacentHTML("beforeend", `<div role="dialog">${area("<textarea></textarea>")}</div>`);
+      document.querySelectorAll("textarea")[1].value = "pierwszy";
+    }, 300);
+  });
+  expect(insert("drugi", "thread")).toBe("opening");
+  vi.advanceTimersByTime(1000);
+  expect(status()).toBe("inserted");
+  expect(values()).toEqual(["", "pierwszy", "drugi"]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("nowy układ: pole odpowiedzi pod cudzym postem nie jest używane", () => {
+  onHome("/ktos/status/1");
+  document.body.innerHTML = `${area()}<a href="/compose/post">Wpis</a>`;
+  document.querySelector("a")!.addEventListener("click", (event) => {
+    event.preventDefault();
+    document.body.insertAdjacentHTML("beforeend", `<div role="dialog">${area()}</div>`);
+  });
+  expect(insert("mój post", "post")).toBe("opening");
+  vi.advanceTimersByTime(300);
+  expect(status()).toBe("inserted");
+  expect(values()).toEqual(["", "mój post"]);
+});
