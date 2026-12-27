@@ -83,7 +83,7 @@ describe("App w programie", () => {
   });
 
   test("kopia automatyczna zapisuje się sama, ale nie z pustego programu", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date(2026, 11, 26, 12) });
     try {
       render(<App />);
       await vi.advanceTimersByTimeAsync(6_000);
@@ -99,9 +99,21 @@ describe("App w programie", () => {
     }
   });
 
+  test("po północy powstaje kopia na nowy dzień", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 26, 23, 57) });
+    try {
+      render(<App />);
+      type("tekst");
+      await vi.advanceTimersByTimeAsync(240_000);
+      expect(calls("auto_backup").map((c) => (c as { day: string }).day)).toEqual(["2026-12-26", "2026-12-27"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("po uszkodzonym zapisie kopie automatyczne czekają na użytkownika", async () => {
     localStorage.setItem("pulpitx.drafts", "{zepsute");
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date(2026, 11, 26, 12) });
     try {
       render(<App />);
       type("tekst");
