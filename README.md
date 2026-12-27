@@ -75,3 +75,7 @@ Gotowe paczki są w [GitHub Releases](https://github.com/zetmar-collab/PulpitX/r
 ## Słowniki
 
 Słowniki są w `src-tauri/dictionaries/` i są wkompilowane w program: polski (Hunspell, licencja MPL-2.0 / LGPL-3.0 / GPL-3.0) i angielski (MIT / BSD). Teksty licencji leżą obok plików i trafiają do instalatora. Własne słowa, szkice i ustawienia zostają w tej aplikacji, na tym komputerze.
+
+## Licencja
+
+Kod Pulpitu X jest na licencji [MIT](LICENSE). Słowniki mają własne licencje, opisane w sekcji [Słowniki](#słowniki).
